@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>클래식 지렁이 게임</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none; /* Prevent scrolling while swiping on mobile */
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c; /* Tailwind gray-900 */
+            color: #e2e8f0; /* Tailwind gray-200 */
+        }
+        #gameCanvas {
+            background-color: #2d3748; /* Tailwind gray-800 */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            border-radius: 0.5rem;
+            max-width: 100%;
+            height: auto;
+            border: 2px solid #4a5568; /* Tailwind gray-700 */
+        }
+        
+        /* Modal styling */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 50;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(4px);
+        }
+        .modal-content {
+            background-color: #2d3748;
+            margin: 15% auto;
+            padding: 2rem;
+            border: 1px solid #4a5568;
+            border-radius: 1rem;
+            width: 80%;
+            max-width: 400px;
+            text-align: center;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            animation: popIn 0.3s ease-out;
+        }
+
+        @keyframes popIn {
+            from { transform: scale(0.9); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+
+        /* Controls styling for mobile */
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-top: 20px;
+            max-width: 250px;
+        }
+        .control-btn {
+            background-color: #4a5568;
+            color: white;
+            border: none;
+            padding: 15px;
+            border-radius: 50%;
+            font-size: 1.5rem;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none;
+            cursor: pointer;
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        .control-btn:active {
+            background-color: #718096;
+            transform: scale(0.95);
+        }
+        .control-btn.up { grid-column: 2; grid-row: 1; }
+        .control-btn.left { grid-column: 1; grid-row: 2; }
+        .control-btn.down { grid-column: 2; grid-row: 2; }
+        .control-btn.right { grid-column: 3; grid-row: 2; }
+
+        @media (min-width: 768px) {
+            .controls { display: none; } /* Hide on larger screens */
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-md flex justify-between items-center mb-4 px-2">
+        <h1 class="text-3xl font-bold text-green-400 drop-shadow-md">🐍 스네이크</h1>
+        <div class="text-xl font-semibold bg-gray-800 px-4 py-2 rounded-lg border border-gray-700">
+            점수: <span id="scoreDisplay" class="text-yellow-400">0</span>
+        </div>
+    </div>
+
+    <div class="relative w-full max-w-md aspect-square flex justify-center">
+        <!-- Canvas size will be handled by JS to ensure it's a perfect square based on screen size -->
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+    </div>
+
+    <div class="controls w-full flex justify-center">
+        <button class="control-btn up" id="btnUp">▲</button>
+        <button class="control-btn left" id="btnLeft">◀</button>
+        <button class="control-btn down" id="btnDown">▼</button>
+        <button class="control-btn right" id="btnRight">▶</button>
+    </div>
+    <p class="text-gray-500 mt-4 text-sm text-center md:block hidden">방향키(←↑↓→)를 사용하여 이동하세요.</p>
+    <p class="text-gray-500 mt-2 text-sm text-center md:hidden block">버튼이나 화면 스와이프를 사용하여 이동하세요.</p>
+
+    <div id="gameOverModal" class="modal flex items-center justify-center">
+        <div class="modal-content">
+            <h2 class="text-3xl font-bold text-red-500 mb-2">게임 오버!</h2>
+            <p class="text-lg text-gray-300 mb-4">최종 점수: <span id="finalScore" class="text-yellow-400 font-bold text-2xl">0</span></p>
+            <p class="text-sm text-gray-400 mb-6" id="highScoreText"></p>
+            <button id="restartBtn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-4 rounded-lg transition duration-200 shadow-lg">
+                다시 시작
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreElement = document.getElementById("scoreDisplay");
+        const modal = document.getElementById("gameOverModal");
+        const finalScoreElement = document.getElementById("finalScore");
+        const restartBtn = document.getElementById("restartBtn");
+        const highScoreText = document.getElementById("highScoreText");
+
+        // Game settings
+        const gridSize = 20; // Size of each grid square
+        let tileCount = 20; // Number of tiles across the canvas (calculated later)
+        let gameSpeed = 100; // Milliseconds per frame
+        
+        // Game variables
+        let snake = [];
+        let snakeLength = 4;
+        let headX = 10;
+        let headY = 10;
+        
+        let foodX;
+        let foodY;
+        
+        let dx = 0; // Velocity X
+        let dy = 0; // Velocity Y
+        let nextDx = 1; // Start moving right
+        let nextDy = 0;
+        
+        let score = 0;
+        let highScore = localStorage.getItem('snakeHighScore') || 0;
+        let gameLoop;
+        let lastRenderTime = 0; // 부드러운 렌더링을 위한 시간 저장 변수 추가
+        let isGameOver = false;
+
+        // Colors
+        const colorHead = '#4ade80'; // Tailwind green-400
+        const colorBody = '#22c55e'; // Tailwind green-500
+        const colorFood = '#ef4444'; // Tailwind red-500
+        const colorGrid = 'rgba(255, 255, 255, 0.05)';
+
+        function resizeCanvas() {
+            // Get the container width (up to 400px)
+            const containerWidth = Math.min(window.innerWidth - 32, 400); // 32px for padding
+            
+            // Make it a multiple of gridSize for clean movement
+            const newSize = Math.floor(containerWidth / gridSize) * gridSize;
+            
+            canvas.width = newSize;
+            canvas.height = newSize;
+            tileCount = newSize / gridSize;
+            
+            // Adjust current positions if canvas shrinks during play
+            if (headX >= tileCount) headX = tileCount - 1;
+            if (headY >= tileCount) headY = tileCount - 1;
+            
+            // Optional: redraw immediately to avoid flicker
+            if (!isGameOver && snake.length > 0) drawGame();
+        }
+
+        // Listen for window resize
+        window.addEventListener('resize', resizeCanvas);
+        // Initial setup
+        resizeCanvas();
+
+        // 먹이(사과)를 임의의 위치에 생성하는 함수 (뱀의 몸통 위에는 생성되지 않도록 예외 처리 포함)
+        function placeFood() {
+            foodX = Math.floor(Math.random() * tileCount);
+            foodY = Math.floor(Math.random() * tileCount);
+
+            // 사과가 지렁이 몸통 위에 겹쳐서 생성되는 것을 방지
+            for (let i = 0; i < snake.length; i++) {
+                if (snake[i].x === foodX && snake[i].y === foodY) {
+                    placeFood(); // 다시 위치 지정 (재귀)
+                    return;
+                }
+            }
+        }
+
+        function initGame() {
+            snake = [];
+            snakeLength = 4;
+            score = 0;
+            scoreElement.innerText = score;
+            
+            // Start in the middle
+            headX = Math.floor(tileCount / 2);
+            headY = Math.floor(tileCount / 2);
+            
+            // Initial tail positions
+            for(let i = 0; i < snakeLength; i++) {
+                snake.push({x: headX - i, y: headY});
+            }
+            
+            dx = 1;
+            dy = 0;
+            nextDx = 1;
+            nextDy = 0;
+            
+            isGameOver = false;
+            modal.style.display = "none";
+            gameSpeed = 90; // 초기 속도를 더 빠르게 조절 (기존 120 -> 90)
+            
+            placeFood();
+            
+            if (gameLoop) cancelAnimationFrame(gameLoop); // setTimeout 대신 cancelAnimationFrame 사용
+            gameLoop = requestAnimationFrame(main);
+        }
+
+        // 브라우저 렌더링 주기에 맞춘 메인 게임 루프 추가
+        function main(currentTime) {
+            if (isGameOver) return;
+            gameLoop = requestAnimationFrame(main);
+            
+            // 설정한 gameSpeed(ms) 마다 한 번씩만 게임 상태를 업데이트
+            if (currentTime - lastRenderTime < gameSpeed) return;
+            
+            lastRenderTime = currentTime;
+            update();
+        }
+
+        function update() {
+            if (isGameOver) return;
+
+            // Apply pending direction change
+            dx = nextDx;
+            dy = nextDy;
+
+            // Calculate new head position
+            headX += dx;
+            headY += dy;
+
+            // 1. Check Collisions (Walls)
+            if (headX < 0 || headX >= tileCount || headY < 0 || headY >= tileCount) {
+                gameOver();
+                return;
+            }
+
+            // 2. Check Collisions (Self)
+            for (let i = 0; i < snake.length; i++) {
+                if (snake[i].x === headX && snake[i].y === headY) {
+                    gameOver();
+                    return;
+                }
+            }
+
+            // Add new head
+            snake.unshift({x: headX, y: headY});
+
+            // 3. Check Food
+            if (headX === foodX && headY === foodY) {
+                score += 10;
+                scoreElement.innerText = score;
+                placeFood();
+                
+                // 사과를 먹을 때마다 속도를 눈에 띄게 빠르게 만듭니다
+                if (gameSpeed > 40) {
+                    gameSpeed -= 3; 
+                }
+            } else {
+                // Remove tail if no food eaten
+                snake.pop();
+            }
+
+            drawGame();
+            // 기존에 있던 setTimeout 호출 줄 제거
+        }
+
+        function drawGame() {
+            // Clear canvas
+            ctx.fillStyle = "#2d3748"; // Matches CSS background
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Optional: Draw Grid
+            ctx.strokeStyle = colorGrid;
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= tileCount; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * gridSize, 0);
+                ctx.lineTo(i * gridSize, canvas.height);
+                ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.moveTo(0, i * gridSize);
+                ctx.lineTo(canvas.width, i * gridSize);
+                ctx.stroke();
+            }
+
+            // Draw Food (Apple)
+            ctx.fillStyle = colorFood;
+            ctx.beginPath();
+            // Draw a circle for food slightly smaller than grid size
+            const radius = (gridSize / 2) - 2;
+            const centerX = foodX * gridSize + gridSize / 2;
+            const centerY = foodY * gridSize + gridSize / 2;
+            ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
+            ctx.fill();
+            
+            // Optional: Add a little leaf to the apple
+            ctx.fillStyle = '#10b981'; // emerald-500
+            ctx.beginPath();
+            ctx.ellipse(centerX + 2, centerY - radius, 3, 5, Math.PI / 4, 0, 2 * Math.PI);
+            ctx.fill();
+
+            // Draw Snake
+            for (let i = 0; i < snake.length; i++) {
+                let part = snake[i];
+                let isHead = i === 0;
+                
+                // Inner color and border
+                ctx.fillStyle = isHead ? colorHead : colorBody;
+                
+                // Draw rounded rectangle for snake parts (simulated by drawing smaller rect + border)
+                const margin = 1;
+                ctx.fillRect(
+                    part.x * gridSize + margin, 
+                    part.y * gridSize + margin, 
+                    gridSize - (margin * 2), 
+                    gridSize - (margin * 2)
+                );
+                
+                // Draw eyes on head
+                if (isHead) {
+                    ctx.fillStyle = '#000'; // Black eyes
+                    const eyeSize = 3;
+                    const eyeOffset = 4;
+                    let eye1x, eye1y, eye2x, eye2y;
+
+                    // Position eyes based on direction
+                    if (dx === 1) { // Right
+                        eye1x = part.x * gridSize + gridSize - eyeOffset - eyeSize; eye1y = part.y * gridSize + eyeOffset;
+                        eye2x = part.x * gridSize + gridSize - eyeOffset - eyeSize; eye2y = part.y * gridSize + gridSize - eyeOffset - eyeSize;
+                    } else if (dx === -1) { // Left
+                        eye1x = part.x * gridSize + eyeOffset; eye1y = part.y * gridSize + eyeOffset;
+                        eye2x = part.x * gridSize + eyeOffset; eye2y = part.y * gridSize + gridSize - eyeOffset - eyeSize;
+                    } else if (dy === 1) { // Down
+                        eye1x = part.x * gridSize + eyeOffset; eye1y = part.y * gridSize + gridSize - eyeOffset - eyeSize;
+                        eye2x = part.x * gridSize + gridSize - eyeOffset - eyeSize; eye2y = part.y * gridSize + gridSize - eyeOffset - eyeSize;
+                    } else { // Up
+                        eye1x = part.x * gridSize + eyeOffset; eye1y = part.y * gridSize + eyeOffset;
+                        eye2x = part.x * gridSize + gridSize - eyeOffset - eyeSize; eye2y = part.y * gridSize + eyeOffset;
+                    }
+                    
+                    ctx.fillRect(eye1x, eye1y, eyeSize, eyeSize);
+                    ctx.fillRect(eye2x, eye2y, eyeSize, eyeSize);
+                }
+            }
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            cancelAnimationFrame(gameLoop); // clearTimeout 대신 cancelAnimationFrame 사용
+            
+            // Check and update high score
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('snakeHighScore', highScore);
+                highScoreText.innerHTML = `🎉 신기록 달성! (이전 최고: <span class="text-white">${highScore}</span>)`;
+                highScoreText.className = "text-sm text-green-400 mb-6 font-bold";
+            } else {
+                highScoreText.innerHTML = `최고 점수: <span class="text-white">${highScore}</span>`;
+                highScoreText.className = "text-sm text-gray-400 mb-6";
+            }
+
+            finalScoreElement.innerText = score;
+            modal.style.display = "flex";
+        }
+
+        function changeDirection(newDx, newDy) {
+            // Prevent reversing direction directly
+            if ((newDx === 1 && dx === -1) || 
+                (newDx === -1 && dx === 1) || 
+                (newDy === 1 && dy === -1) || 
+                (newDy === -1 && dy === 1)) {
+                return;
+            }
+            
+            // Prevent multiple direction changes in one frame (bug fix)
+            nextDx = newDx;
+            nextDy = newDy;
+        }
+
+        // Keyboard controls
+        document.addEventListener('keydown', function(event) {
+            switch(event.key) {
+                case "ArrowUp":
+                case "w":
+                case "W":
+                    event.preventDefault(); // Prevent scrolling
+                    changeDirection(0, -1);
+                    break;
+                case "ArrowDown":
+                case "s":
+                case "S":
+                    event.preventDefault();
+                    changeDirection(0, 1);
+                    break;
+                case "ArrowLeft":
+                case "a":
+                case "A":
+                    event.preventDefault();
+                    changeDirection(-1, 0);
+                    break;
+                case "ArrowRight":
+                case "d":
+                case "D":
+                    event.preventDefault();
+                    changeDirection(1, 0);
+                    break;
+            }
+        });
+
+        // On-screen button controls
+        document.getElementById('btnUp').addEventListener('click', () => changeDirection(0, -1));
+        document.getElementById('btnDown').addEventListener('click', () => changeDirection(0, 1));
+        document.getElementById('btnLeft').addEventListener('click', () => changeDirection(-1, 0));
+        document.getElementById('btnRight').addEventListener('click', () => changeDirection(1, 0));
+
+        // Swipe controls for mobile canvas area
+        let touchStartX = 0;
+        let touchStartY = 0;
+        
+        canvas.addEventListener('touchstart', function(e) {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+            e.preventDefault(); // Prevent scrolling while swiping on canvas
+        }, {passive: false});
+
+        canvas.addEventListener('touchmove', function(e) {
+            e.preventDefault(); // Prevent scrolling while dragging
+        }, {passive: false});
+
+        canvas.addEventListener('touchend', function(e) {
+            let touchEndX = e.changedTouches[0].screenX;
+            let touchEndY = e.changedTouches[0].screenY;
+            handleSwipe(touchStartX, touchStartY, touchEndX, touchEndY);
+        }, {passive: false});
+
+        function handleSwipe(startX, startY, endX, endY) {
+            const diffX = endX - startX;
+            const diffY = endY - startY;
+            
+            // Require a minimum swipe distance
+            if (Math.abs(diffX) < 20 && Math.abs(diffY) < 20) return;
+
+            // Determine if swipe was mostly horizontal or vertical
+            if (Math.abs(diffX) > Math.abs(diffY)) {
+                // Horizontal swipe
+                if (diffX > 0) changeDirection(1, 0); // Right
+                else changeDirection(-1, 0); // Left
+            } else {
+                // Vertical swipe
+                if (diffY > 0) changeDirection(0, 1); // Down
+                else changeDirection(0, -1); // Up
+            }
+        }
+
+        // Restart button
+        restartBtn.addEventListener('click', initGame);
+
+        // Start the game initially after a short delay to ensure rendering is complete
+        window.onload = function() {
+            setTimeout(initGame, 100);
+        };
+    </script>
+</body>
+</html>
